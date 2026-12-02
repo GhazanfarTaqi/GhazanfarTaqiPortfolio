@@ -9,6 +9,7 @@ type IconName =
   | 'github'
   | 'layers'
   | 'linkedin'
+  | 'lock'
   | 'mail'
   | 'menu'
   | 'settings'
@@ -25,6 +26,7 @@ const iconPaths: Record<IconName, ReactNode> = {
   github: <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3.3-.36 6.8-1.62 6.8-7.25A5.7 5.7 0 0 0 19.3 3.3 5.3 5.3 0 0 0 19.15.4S18 0 15 1.9a13.4 13.4 0 0 0-7 0C5 0 3.85.4 3.85.4A5.3 5.3 0 0 0 3.7 3.3a5.7 5.7 0 0 0-1.5 3.95c0 5.62 3.5 6.88 6.8 7.25A4.8 4.8 0 0 0 8 18v4m-4-5c-3 .9-3-1.5-4-2" />,
   layers: <><path d="m12 2 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5" /><path d="m3 17 9 5 9-5" /></>,
   linkedin: <><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6Z" /><path d="M2 9h4v12H2z" /><path d="M4 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z" /></>,
+  lock: <><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>,
   mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></>,
   menu: <><path d="M4 7h16" /><path d="M4 17h16" /></>,
   settings: <><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" /><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2Z" /></>,
@@ -465,6 +467,7 @@ function AdminPage({
 }) {
   const [section, setSection] = useState<AdminSection>('overview')
   const [editingProject, setEditingProject] = useState<string | null>(null)
+  const [logoutError, setLogoutError] = useState('')
   const updateProfile = (key: keyof PortfolioData['profile'], value: string) => {
     const socials = key === 'email'
       ? portfolio.socials.map((social) => social.label.toLowerCase() === 'email' ? { ...social, href: `mailto:${value}` } : social)
@@ -489,6 +492,17 @@ function AdminPage({
     onChange({ ...portfolio, projects: [...portfolio.projects, project] })
     setEditingProject(project.index)
   }
+  const signOut = async () => {
+    setLogoutError('')
+    try {
+      const response = await fetch('/api/admin/auth', { method: 'DELETE' })
+      if (!response.ok) throw new Error(`Logout failed with status ${response.status}`)
+      window.location.assign('/admin/login')
+    } catch (error) {
+      console.error('Unable to sign out:', error)
+      setLogoutError('Could not sign out. Please try again.')
+    }
+  }
 
   return (
     <div className="admin-shell">
@@ -512,10 +526,11 @@ function AdminPage({
       <main className="admin-main">
         <header className="admin-topbar">
           <div className="admin-breadcrumb">Workspace <span>/</span> <strong>{adminSections.find((item) => item.id === section)?.label}</strong></div>
-          <div className="admin-top-actions"><span className={`save-indicator ${saveStatus}`}><i />{saveStatus === 'error' ? 'Save failed' : saveStatus === 'saving' ? 'Saving changes' : 'All changes saved'}</span><a href="/" aria-label="Open portfolio"><Icon name="external" size={18} /></a></div>
+          <div className="admin-top-actions"><span className={`save-indicator ${saveStatus}`}><i />{saveStatus === 'error' ? 'Save failed' : saveStatus === 'saving' ? 'Saving changes' : 'All changes saved'}</span><button className="admin-logout-button" onClick={signOut}><Icon name="x" size={15} /> Sign out</button><a href="/" aria-label="Open portfolio"><Icon name="external" size={18} /></a></div>
         </header>
 
         <div className="admin-content">
+          {logoutError && <p className="admin-logout-error" role="alert">{logoutError}</p>}
           {section === 'overview' && (
             <>
               <div className="admin-page-heading"><div><span className="admin-eyebrow">YOUR WORKSPACE</span><h1>Good to see you, {portfolio.profile.name.split(' ')[0]}.</h1><p>Keep your portfolio fresh by updating your profile, projects, and skills.</p></div><a className="admin-preview-button" href="/" target="_blank" rel="noreferrer"><Icon name="external" size={16} /> Preview portfolio</a></div>
@@ -602,6 +617,75 @@ function AdminPage({
   )
 }
 
+function AdminLoginPage() {
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setSubmitting(true)
+    setError('')
+
+    try {
+      const response = await fetch('/api/admin/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      })
+      const result = await response.json() as { error?: string }
+      if (!response.ok) {
+        setError(result.error || 'Unable to sign in. Please try again.')
+        return
+      }
+
+      window.location.replace('/admin')
+    } catch (error) {
+      console.error('Unable to sign in:', error)
+      setError('Unable to reach the sign-in service. Please try again.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <main className="admin-login-page">
+      <a href="/" className="admin-login-brand">GM<span>.</span></a>
+      <section className="admin-login-card">
+        <div className="admin-login-mark"><Icon name="lock" size={21} /></div>
+        <span className="admin-eyebrow">PORTFOLIO ADMIN</span>
+        <h1>Welcome back.</h1>
+        <p>Sign in to manage your portfolio content.</p>
+        <form onSubmit={submit}>
+          <label className="admin-login-field" htmlFor="admin-username">Username</label>
+          <input
+            id="admin-username"
+            autoComplete="username"
+            autoFocus
+            required
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+          />
+          <label className="admin-login-field" htmlFor="admin-password">Password</label>
+          <input
+            id="admin-password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          {error && <p className="admin-login-error" role="alert">{error}</p>}
+          <button type="submit" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in'} <Icon name="arrow" size={17} /></button>
+        </form>
+        <a className="admin-login-back" href="/">← Back to portfolio</a>
+      </section>
+      <span className="admin-login-caption">SECURE CONTENT STUDIO</span>
+    </main>
+  )
+}
+
 export default function App() {
   const [portfolio, setPortfolio] = useState<PortfolioData>(() => {
     try {
@@ -625,6 +709,7 @@ export default function App() {
   }, [portfolio])
 
   const path = window.location.pathname.replace(/\/$/, '')
+  if (path === '/admin/login') return <AdminLoginPage />
   if (path === '/admin') return <AdminPage portfolio={portfolio} onChange={setPortfolio} saveStatus={saveStatus} />
   if (path === '/projects') return <ProjectsPage portfolio={portfolio} />
   return <HomePage portfolio={portfolio} />

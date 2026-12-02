@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:auth": "node --experimental-strip-types --test tests/admin-auth.test.ts tests/admin-middleware.test.ts",
+    "test:auth": "node --experimental-strip-types --test tests/admin-auth.test.ts tests/admin-middleware.test.ts tests/admin-api.test.ts",
     "format": "oxfmt"
   },
   "dependencies": {

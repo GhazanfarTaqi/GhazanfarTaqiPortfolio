@@ -1,83 +1,73 @@
-import { timingSafeEqual } from 'node:crypto'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { next } from '@vercel/functions'
+
+const SESSION_COOKIE = 'portfolio_admin_session'
 
 export const config = {
   matcher: ['/admin', '/admin/:path*'],
 }
 
-function matchesSecret(value: string, expected: string): boolean {
-  const actualBytes = Buffer.from(value, 'utf8')
-  const expectedBytes = Buffer.from(expected, 'utf8')
+export function createAdminSessionToken(username: string, secret: string, now = Date.now()): string {
+  const payload = Buffer.from(JSON.stringify({
+    sub: username,
+    exp: Math.floor(now / 1000) + 60 * 60 * 8,
+  })).toString('base64url')
+  const signature = createHmac('sha256', secret).update(payload).digest('base64url')
 
-  return actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes)
+  return `${payload}.${signature}`
 }
 
-export function isAdminAuthorizationValid(
-  authorization: string | null,
-  expectedUsername: string,
-  expectedPassword: string,
+export function isAdminSessionValid(
+  cookieHeader: string | null,
+  expectedUsername: string | undefined,
+  secret: string | undefined,
+  now = Date.now(),
 ): boolean {
-  if (!authorization || authorization.slice(0, 6).toLowerCase() !== 'basic ') return false
+  if (!cookieHeader || !expectedUsername || !secret || Buffer.byteLength(secret) < 32) return false
 
-  const encodedCredentials = authorization.slice(6)
+  const cookie = cookieHeader.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`))
+  const token = cookie?.slice(SESSION_COOKIE.length + 1)
+  if (!token || token.length > 4096) return false
+
+  const separator = token.lastIndexOf('.')
+  if (separator <= 0) return false
+  const payload = token.slice(0, separator)
+  const providedSignature = Buffer.from(token.slice(separator + 1), 'base64url')
+  const expectedSignature = createHmac('sha256', secret).update(payload).digest()
   if (
-    !encodedCredentials ||
-    encodedCredentials.length > 8192 ||
-    !/^[A-Za-z0-9+/]+={0,2}$/.test(encodedCredentials)
+    providedSignature.length !== expectedSignature.length ||
+    !timingSafeEqual(providedSignature, expectedSignature)
   ) {
     return false
   }
 
-  const credentialBytes = Buffer.from(encodedCredentials, 'base64')
-  if (credentialBytes.toString('base64').replace(/=+$/, '') !== encodedCredentials.replace(/=+$/, '')) {
-    return false
-  }
-
-  const credentials = credentialBytes.toString('utf8')
-  const separator = credentials.indexOf(':')
-  if (separator < 0 || /[\u0000-\u001f\u007f]/.test(credentials)) return false
-
-  const username = credentials.slice(0, separator)
-  const password = credentials.slice(separator + 1)
-  const usernameMatches = matchesSecret(username, expectedUsername)
-  const passwordMatches = matchesSecret(password, expectedPassword)
-
-  return usernameMatches && passwordMatches
-}
-
-export function getAdminAuthFailure(
-  authorization: string | null,
-  expectedUsername: string | undefined,
-  expectedPassword: string | undefined,
-): { status: 401 | 503; headers: Record<string, string>; message: string } | null {
-  if (!expectedUsername || !expectedPassword) {
-    return {
-      status: 503,
-      headers: { 'Cache-Control': 'no-store' },
-      message: 'Admin authentication is not configured.',
-    }
-  }
-
-  if (isAdminAuthorizationValid(authorization, expectedUsername, expectedPassword)) return null
-
-  return {
-    status: 401,
-    headers: {
-      'Cache-Control': 'no-store',
-      'WWW-Authenticate': 'Basic realm="Portfolio admin", charset="UTF-8"',
-    },
-    message: 'Authentication required.',
+  try {
+    const session = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { sub?: unknown; exp?: unknown }
+    return session.sub === expectedUsername && typeof session.exp === 'number' && session.exp > Math.floor(now / 1000)
+  } catch (error) {
+    if (error instanceof SyntaxError) return false
+    throw error
   }
 }
 
 export default function middleware(request: Request): Response {
-  const failure = getAdminAuthFailure(
-    request.headers.get('authorization'),
+  const url = new URL(request.url)
+  const isLoginPage = url.pathname === '/admin/login'
+  const authenticated = isAdminSessionValid(
+    request.headers.get('cookie'),
     process.env.ADMIN_USERNAME,
-    process.env.ADMIN_PASSWORD,
+    process.env.ADMIN_SESSION_SECRET,
   )
 
-  return failure
-    ? new Response(failure.message, { status: failure.status, headers: failure.headers })
-    : next()
+  if (isLoginPage) {
+    return authenticated
+      ? Response.redirect(new URL('/admin', request.url), 302)
+      : next()
+  }
+
+  if (!authenticated) {
+    return Response.redirect(new URL('/admin/login', request.url), 302)
+  }
+
+  return next()
 }

@@ -1,30 +1,28 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getAdminAuthFailure, isAdminAuthorizationValid } from '../middleware.ts'
+import { createAdminSessionToken, isAdminSessionValid } from '../middleware.ts'
 
-function basicAuth(username: string, password: string): string {
-  const credentials = Buffer.from(`${username}:${password}`, 'utf8').toString('base64')
-  return `Basic ${credentials}`
+const username = 'portfolio-owner'
+const secret = 'a-long-test-session-secret-with-more-than-32-bytes'
+const now = 1_767_279_600_000
+
+function sessionCookie(token: string): string {
+  return `portfolio_admin_session=${token}`
 }
 
-test('accepts the configured username and password', () => {
-  assert.equal(isAdminAuthorizationValid(basicAuth('portfolio-owner', 'correct horse: battery staple'), 'portfolio-owner', 'correct horse: battery staple'), true)
+test('accepts a valid signed session cookie', () => {
+  const token = createAdminSessionToken(username, secret, now)
+  assert.equal(isAdminSessionValid(sessionCookie(token), username, secret, now), true)
+  assert.equal(isAdminSessionValid(`theme=dark; ${sessionCookie(token)}`, username, secret, now), true)
 })
 
-test('rejects missing, malformed, or incorrect credentials', () => {
-  assert.equal(isAdminAuthorizationValid(null, 'portfolio-owner', 'secret'), false)
-  assert.equal(isAdminAuthorizationValid('Bearer token', 'portfolio-owner', 'secret'), false)
-  assert.equal(isAdminAuthorizationValid('Basic not-base64!', 'portfolio-owner', 'secret'), false)
-  assert.equal(isAdminAuthorizationValid(basicAuth('someone-else', 'secret'), 'portfolio-owner', 'secret'), false)
-  assert.equal(isAdminAuthorizationValid(basicAuth('portfolio-owner', 'wrong'), 'portfolio-owner', 'secret'), false)
-})
+test('rejects altered, expired, wrong-user, and weak-secret sessions', () => {
+  const token = createAdminSessionToken(username, secret, now)
+  const [payload, signature] = token.split('.')
 
-test('supports UTF-8 credentials and colons in passwords', () => {
-  assert.equal(isAdminAuthorizationValid(basicAuth('owner', 'päss:word'), 'owner', 'päss:word'), true)
-})
-
-test('fails closed if the admin credentials are not configured', () => {
-  const failure = getAdminAuthFailure(null, undefined, undefined)
-  assert.equal(failure?.status, 503)
-  assert.equal(failure?.headers['Cache-Control'], 'no-store')
+  assert.equal(isAdminSessionValid(null, username, secret, now), false)
+  assert.equal(isAdminSessionValid(sessionCookie(token), 'another-user', secret, now), false)
+  assert.equal(isAdminSessionValid(sessionCookie(token), username, 'short', now), false)
+  assert.equal(isAdminSessionValid(sessionCookie(`${payload}.${signature}x`), username, secret, now), false)
+  assert.equal(isAdminSessionValid(sessionCookie(token), username, secret, now + 8 * 60 * 60 * 1000), false)
 })

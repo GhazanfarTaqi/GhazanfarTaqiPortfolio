@@ -1,7 +1,8 @@
 import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { getAdminAuthFailure } from './middleware.ts'
+import { handleAdminAuthRequest } from './api/admin/auth.ts'
+import { isAdminSessionValid } from './middleware.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -11,6 +12,11 @@ import siteConfiguration from './.figma/make/site.json'
 // Vite config — https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'ADMIN_')
+  if (process.env.ADMIN_USERNAME === undefined && env.ADMIN_USERNAME) process.env.ADMIN_USERNAME = env.ADMIN_USERNAME
+  if (process.env.ADMIN_PASSWORD === undefined && env.ADMIN_PASSWORD) process.env.ADMIN_PASSWORD = env.ADMIN_PASSWORD
+  if (process.env.ADMIN_SESSION_SECRET === undefined && env.ADMIN_SESSION_SECRET) {
+    process.env.ADMIN_SESSION_SECRET = env.ADMIN_SESSION_SECRET
+  }
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === 'development'
 
@@ -21,7 +27,7 @@ export default defineConfig(({ mode }) => {
       minify: !emitSourcemaps,
     },
     plugins: [
-      adminRouteAuthentication(env.ADMIN_USERNAME, env.ADMIN_PASSWORD),
+      adminRouteAuthentication(env.ADMIN_USERNAME, env.ADMIN_SESSION_SECRET),
 react(),
       tailwindcss(),
       figmaSiteConfiguration(siteConfiguration),
@@ -52,37 +58,78 @@ react(),
   }
 })
 
-function adminRouteAuthentication(username: string | undefined, password: string | undefined): Plugin {
-  const protectRoute = (
+function adminRouteAuthentication(username: string | undefined, secret: string | undefined): Plugin {
+  const handleRequest = (
     request: import('node:http').IncomingMessage,
     response: import('node:http').ServerResponse,
     next: (error?: Error) => void,
   ) => {
     const pathname = new URL(request.url || '/', 'http://localhost').pathname
+    if (pathname === '/api/admin/auth') {
+      void handleLocalAuthApi(request, response).catch((error: unknown) => {
+        next(error instanceof Error ? error : new Error(String(error)))
+      })
+      return
+    }
+
     if (pathname !== '/admin' && !pathname.startsWith('/admin/')) return next()
 
-    const authorization = request.headers.authorization
-    const failure = getAdminAuthFailure(
-      Array.isArray(authorization) ? authorization[0] ?? null : authorization ?? null,
-      username,
-      password,
-    )
-    if (!failure) return next()
+    const authenticated = isAdminSessionValid(request.headers.cookie ?? null, username, secret)
+    if (pathname === '/admin/login') {
+      if (authenticated) {
+        response.statusCode = 302
+        response.setHeader('Location', '/admin')
+        response.setHeader('Cache-Control', 'no-store')
+        response.end()
+        return
+      }
+      return next()
+    }
+    if (authenticated) return next()
 
-    response.statusCode = failure.status
-    Object.entries(failure.headers).forEach(([name, value]) => response.setHeader(name, value))
-    response.end(failure.message)
+    response.statusCode = 302
+    response.setHeader('Location', '/admin/login')
+    response.setHeader('Cache-Control', 'no-store')
+    response.end()
   }
 
   return {
     name: 'admin-route-authentication',
     configureServer(server) {
-      server.middlewares.use(protectRoute)
+      server.middlewares.use(handleRequest)
     },
     configurePreviewServer(server) {
-      server.middlewares.use(protectRoute)
+      server.middlewares.use(handleRequest)
     },
   }
+}
+
+async function handleLocalAuthApi(
+  request: import('node:http').IncomingMessage,
+  response: import('node:http').ServerResponse,
+): Promise<void> {
+  const headers = new Headers()
+  Object.entries(request.headers).forEach(([name, value]) => {
+    if (Array.isArray(value)) headers.set(name, value.join(', '))
+    else if (value !== undefined) headers.set(name, value)
+  })
+
+  const chunks: Buffer[] = []
+  for await (const chunk of request) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  }
+  const body = Buffer.concat(chunks).toString('utf8')
+  const method = request.method || 'GET'
+  const webRequest = new Request(new URL(request.url || '/api/admin/auth', `http://${request.headers.host || 'localhost'}`), {
+    method,
+    headers,
+    ...(body ? { body } : {}),
+  })
+  const webResponse = await handleAdminAuthRequest(webRequest)
+
+  response.statusCode = webResponse.status
+  webResponse.headers.forEach((value, name) => response.setHeader(name, value))
+  response.end(Buffer.from(await webResponse.arrayBuffer()))
 }
 
 type FigmaSiteConfiguration = {
