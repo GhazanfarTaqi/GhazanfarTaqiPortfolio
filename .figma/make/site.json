@@ -1,0 +1,10 @@
+{
+  "description": "Explore Ghazanfar Mehmood’s developer portfolio, featuring full-stack and AI projects, technical skills, learning journey, and contact links for collaboration.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
