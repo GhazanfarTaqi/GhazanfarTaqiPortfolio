@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getAdminAuthFailure, isAdminAuthorizationValid } from '../admin-auth.ts'
+import { getAdminAuthFailure, isAdminAuthorizationValid } from '../middleware.ts'
 
 function basicAuth(username: string, password: string): string {
   const credentials = Buffer.from(`${username}:${password}`, 'utf8').toString('base64')

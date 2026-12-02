@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { getAdminAuthFailure } from './admin-auth.ts'
+import { getAdminAuthFailure } from './middleware.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 
